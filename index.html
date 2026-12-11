@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Panadda Recycle POS</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>♻️</text></svg>">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Prompt', sans-serif;
+      touch-action: manipulation;
+      user-select: none;
+      color-scheme: dark;
+      height: 100vh;
+      height: 100dvh;
+    }
+    .active-press:active { transform: scale(0.96); }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .item-card svg { width: 2rem; height: 2rem; }
+
+    #items-carousel {
+      touch-action: pan-x;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    @keyframes popIn {
+      from { opacity: 0; transform: scale(0.94) translateY(6px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    @keyframes slideInRight {
+      from { opacity: 0; transform: translateX(24px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    .anim-pop { animation: popIn 0.15s ease-out forwards; }
+    .anim-toast { animation: slideInRight 0.2s ease-out forwards; }
+
+    @media (max-width: 767px) {
+      .pos-layout {
+        flex-direction: column;
+        position: relative;
+        height: 100%;
+        min-height: 0;
+      }
+      .pos-catalog {
+        width: 100% !important;
+        flex: 1 1 0% !important;
+        height: 100% !important;
+        min-height: 0 !important;
+        border-right: none !important;
+        padding-bottom: 4.75rem !important;
+      }
+      #items-carousel {
+        flex: 1 1 0% !important;
+        min-height: 240px !important;
+      }
+      .pos-cart {
+        position: fixed; inset: 0; width: 100% !important; z-index: 45;
+        transform: translateY(100%); transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      .pos-cart.mobile-open { transform: translateY(0); }
+      .mobile-only-bar { display: flex !important; }
+      .mobile-close-cart { display: inline-flex !important; }
+      .top-header { flex-wrap: wrap; gap: 0.4rem; padding: 0.5rem 0.75rem !important; }
+      .top-nav { order: 3; width: 100%; overflow-x: auto; padding-bottom: 2px; }
+      .modal-sheet { max-width: 100% !important; border-radius: 1.5rem !important; padding: 1rem !important; }
+    }
+
+    @media (min-width: 768px) and (max-width: 1199px) {
+      .pos-layout { flex-direction: row; }
+      .pos-catalog { width: 58% !important; }
+      .pos-cart { width: 42% !important; transform: none !important; position: static; }
+      .mobile-only-bar, .mobile-close-cart { display: none !important; }
+    }
+
+    @media (min-width: 1200px) {
+      .pos-layout { flex-direction: row; }
+      .pos-catalog { width: 68% !important; }
+      .pos-cart { width: 32% !important; transform: none !important; position: static; }
+      .mobile-only-bar, .mobile-close-cart { display: none !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-900 text-slate-100 h-screen overflow-hidden flex flex-col">
+
+  <div id="busy-overlay" class="hidden fixed inset-0 z-[100] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-3xl px-8 py-6 shadow-2xl flex flex-col items-center gap-3.5">
+      <div class="w-12 h-12 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
+      <div id="busy-text" class="text-base font-bold text-white tracking-wide">กำลังดำเนินการ...</div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="fixed top-4 right-4 z-[90] flex flex-col gap-2.5 pointer-events-none max-w-sm w-full px-4 sm:px-0"></div>
+
+  <div id="ui-dialog-overlay" class="hidden fixed inset-0 z-[85] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div id="ui-dialog-box" class="anim-pop modal-sheet bg-slate-900 border border-slate-700/90 rounded-3xl w-full max-w-md p-6 shadow-2xl">
+      <div class="flex items-start gap-3.5 mb-3">
+        <div id="ui-dialog-icon" class="w-12 h-12 rounded-2xl flex items-center justify-center text-2xl shrink-0"></div>
+        <div class="flex-1 min-w-0">
+          <h3 id="ui-dialog-title" class="text-lg font-bold text-white leading-snug"></h3>
+          <p id="ui-dialog-msg" class="text-sm text-slate-300 mt-1 whitespace-pre-line leading-relaxed"></p>
+        </div>
+      </div>
+      <div id="ui-dialog-inputs" class="space-y-2.5 my-4 hidden"></div>
+      <div id="ui-dialog-actions" class="flex gap-2.5 justify-end mt-5"></div>
+    </div>
+  </div>
+
+  <div id="pin-screen" class="fixed inset-0 z-50 bg-slate-950 flex flex-col items-center justify-center p-4">
+    <div class="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl text-center">
+      <div class="w-16 h-16 rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto mb-3 text-3xl font-bold">♻️</div>
+      <h1 class="text-2xl font-bold text-white">Panadda Recycle</h1>
+      <p class="text-slate-400 text-sm mb-5">กดรหัส PIN เพื่อเข้าใช้งาน</p>
+      <div id="pin-dots" class="bg-slate-950 border border-slate-800 rounded-2xl py-4 mb-4 text-3xl tracking-[0.6em] font-bold text-emerald-400 h-16 flex items-center justify-center">••••</div>
+      <p id="pin-error" class="text-red-400 text-sm h-5 mb-2"></p>
+      <div class="grid grid-cols-3 gap-3">
+        <button onclick="pressPin('1')" class="active-press bg-slate-800 hover:bg-slate-700 text-2xl font-bold py-4 rounded-2xl">1</button>
+        <button onclick="pressPin('2')" class="active-press bg-slate-800 hover:bg-slate-700 text-2xl font-bold py-4 rounded-2xl">2</button>
+        <button onclick="pressPin('3')" class="active-press bg-slate-800 hover:bg-slate-700 text-2xl font-bold py-4 rounded-2xl">3</button>
+        <button onclick="pressPin('4')" class="active-press bg-slate-800 hover:bg-slate-700 text-2xl font-bold py-4 rounded-2xl">4</button>
+        <button onclick="pressPin('5')" class="active-press bg-slate-800 hover:bg-slate-700 text-2xl font-bold py-4 rounded-2xl">5</button>
+        <button onclick="pressPin('6')" class="active-press bg-slate-800 hover:bg-slate-700 text-2xl font-bold py-4 rounded-2xl">6</button>
+        <button onclick="pressPin('7')" class="active-press bg-slate-800 hover:bg-slate-700 text-2xl font-bold py-4 rounded-2xl">7</button>
+        <button onclick="pressPin('8')" class="active-press bg-slate-800 hover:bg-slate-700 text-2xl font-bold py-4 rounded-2xl">8</button>
+        <button onclick="pressPin('9')" class="active-press bg-slate-800 hover:bg-slate-700 text-2xl font-bold py-4 rounded-2xl">9</button>
+        <button onclick="clearPin()" class="active-press bg-red-900/40 text-red-300 text-lg font-semibold py-4 rounded-2xl">ล้าง</button>
+        <button onclick="pressPin('0')" class="active-press bg-slate-800 hover:bg-slate-700 text-2xl font-bold py-4 rounded-2xl">0</button>
+        <button id="btn-pin-submit" onclick="submitPin()" class="active-press bg-emerald-600 hover:bg-emerald-500 text-white text-lg font-bold py-4 rounded-2xl">ตกลง</button>
+      </div>
+    </div>
+  </div>
+
+  <header class="top-header bg-slate-950 border-b border-slate-800 px-4 py-2.5 flex items-center justify-between shrink-0">
+    <div class="flex items-center gap-2">
+      <span class="text-lg font-bold text-emerald-400 whitespace-nowrap">♻️ Panadda</span>
+    </div>
+
+    <nav class="top-nav no-scrollbar flex gap-1.5 mx-2">
+      <button id="nav-pos" data-tab="pos" onclick="switchTab('pos')" class="tab-btn px-3.5 py-2 rounded-xl font-semibold text-xs sm:text-sm bg-emerald-600 text-white whitespace-nowrap">ชั่งรับซื้อ (POS)</button>
+      <button id="nav-drawer" data-tab="drawer" onclick="switchTab('drawer')" class="tab-btn hidden px-3.5 py-2 rounded-xl font-semibold text-xs sm:text-sm bg-slate-800 text-slate-300 whitespace-nowrap">ลิ้นชัก & ประวัติบิล</button>
+      <button id="nav-sell" data-tab="sell" onclick="switchTab('sell')" class="tab-btn hidden px-3.5 py-2 rounded-xl font-semibold text-xs sm:text-sm bg-slate-800 text-slate-300 whitespace-nowrap">ส่งขายโรงงาน 🚚 <span id="transit-badge" class="hidden ml-1 bg-amber-500 text-slate-950 text-xs font-extrabold px-1.5 rounded-full">0</span></button>
+      <button id="nav-owner" data-tab="owner" onclick="switchTab('owner')" class="tab-btn hidden px-3.5 py-2 rounded-xl font-semibold text-xs sm:text-sm bg-slate-800 text-slate-300 whitespace-nowrap">เจ้าของร้าน 📊</button>
+    </nav>
+
+    <div class="flex items-center gap-2 shrink-0 ml-auto md:ml-0">
+      <button id="btn-quick-add-item" onclick="openItemEditor()" class="hidden bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold px-3 py-1.5 rounded-xl whitespace-nowrap">+ เพิ่มสินค้า</button>
+      <div id="drawer-badge" class="hidden sm:block bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-xl text-xs whitespace-nowrap">
+        ลิ้นชัก: <span id="top-drawer-amt" class="font-bold text-emerald-400">ยังไม่เปิดกะ</span>
+      </div>
+      <button onclick="openPrinterSettingsModal()" class="active-press bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1.5 rounded-xl text-xs font-bold text-sky-400 whitespace-nowrap">
+        🖨️ เครื่องพิมพ์
+      </button>
+      <button onclick="logoutPin()" class="bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-1.5 whitespace-nowrap">
+        <span id="user-display" class="font-semibold text-slate-200 max-w-[95px] sm:max-w-none truncate">-</span>
+        <span class="text-red-400 font-bold">สลับคน</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="view-pos" class="pos-layout flex-1 flex overflow-hidden min-h-0">
+    <section class="pos-catalog flex flex-col p-3 border-r border-slate-800 overflow-hidden flex-1 min-h-0">
+      <div class="flex gap-2 mb-2.5 shrink-0">
+        <input id="search-input" oninput="onSearchPosItems()" type="text" placeholder="🔍 ค้นหาด่วน เช่น ทด, หล, ขวด..." class="flex-1 min-w-0 bg-slate-800 border border-slate-700 rounded-2xl px-3.5 py-2 sm:py-2.5 text-sm sm:text-base text-white placeholder-slate-400 focus:outline-none focus:border-emerald-500" />
+        <button onclick="openCustomItemModal()" class="active-press bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-2xl text-xs sm:text-sm shrink-0 whitespace-nowrap">+ เหมา/อื่นๆ</button>
+      </div>
+
+      <div id="items-carousel" onscroll="syncPosPageIndicator()" class="no-scrollbar flex-1 min-h-0 flex overflow-x-auto overflow-y-hidden snap-x snap-mandatory scroll-smooth"></div>
+
+      <div id="pos-pager-bar" class="shrink-0 pt-2 mt-1.5 border-t border-slate-800/80 flex items-center justify-between gap-2">
+        <button id="btn-pos-prev" onclick="stepPosPage(-1)" class="active-press bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-slate-200 font-bold px-3.5 py-1.5 rounded-xl text-xs">
+          ◀ หน้าก่อน
+        </button>
+        <div id="pos-page-dots" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
+        <button id="btn-pos-next" onclick="stepPosPage(1)" class="active-press bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-slate-200 font-bold px-3.5 py-1.5 rounded-xl text-xs">
+          หน้าถัดไป ▶
+        </button>
+      </div>
+    </section>
+
+    <div onclick="toggleMobileCart(true)" class="mobile-only-bar hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 border-t border-slate-800 px-4 py-2.5 items-center justify-between backdrop-blur-md">
+      <div>
+        <div class="text-xs text-slate-400">ในตะกร้า <strong id="m-cart-count" class="text-amber-400">0</strong> เข่ง (<span id="m-cart-kg">0</span> กก.)</div>
+        <div class="text-lg font-extrabold text-emerald-400"><span id="m-cart-amt">0</span> ฿</div>
+      </div>
+      <button class="active-press bg-emerald-600 text-white font-bold px-5 py-2.5 rounded-2xl text-sm shadow-lg">
+        🛒 ดูตะกร้า / จ่ายเงิน
+      </button>
+    </div>
+
+    <aside id="pos-cart-panel" class="pos-cart bg-slate-950 flex flex-col justify-between p-3 overflow-hidden">
+      <div class="border-b border-slate-800 pb-2.5 mb-2 shrink-0 space-y-2">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <button onclick="toggleMobileCart(false)" class="mobile-close-cart hidden bg-slate-800 text-slate-200 px-3 py-1.5 rounded-xl text-xs font-bold">▼ เลือกเพิ่ม</button>
+            <div>
+              <h2 class="font-bold text-base sm:text-lg">รายการชั่งปัจจุบัน</h2>
+            </div>
+          </div>
+          <div class="flex gap-1.5">
+            <button onclick="holdCurrentBill()" class="bg-amber-600/20 text-amber-400 border border-amber-500/40 px-2.5 py-1.5 rounded-xl text-xs font-bold">พัก (<span id="hold-count">0</span>)</button>
+            <button onclick="clearCart()" class="bg-red-900/30 text-red-400 px-2.5 py-1.5 rounded-xl text-xs font-bold">ล้าง</button>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-xl px-3 py-1.5 text-xs">
+          <span class="text-slate-400 font-medium">📅 วันที่บิลรับซื้อ:</span>
+          <div class="flex items-center gap-1.5">
+            <input id="pos-tx-date" type="date" onchange="checkPosBackdateBadge()" class="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-white font-bold text-xs" />
+            <span id="pos-backdate-badge" class="hidden bg-amber-500 text-slate-950 font-extrabold px-2 py-0.5 rounded text-[10px]">คีย์ย้อนหลัง</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="cart-list" class="flex-1 overflow-y-auto space-y-2 pr-1">
+        <div class="text-center text-slate-500 py-16">แตะรูปสินค้าเพื่อเริ่มชั่งกิโล</div>
+      </div>
+
+      <div class="border-t border-slate-800 pt-3 mt-2 shrink-0">
+        <div class="flex justify-between text-sm text-slate-400 mb-1">
+          <span>น้ำหนักสุทธิรวม: <strong id="cart-total-kg" class="text-slate-200">0</strong> กก.</span>
+          <span>จำนวน <strong id="cart-item-count" class="text-slate-200">0</strong> เข่ง</span>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 mb-3 flex justify-between items-baseline">
+          <span class="text-slate-400 font-medium">ยอดจ่ายสุทธิ</span>
+          <span class="text-3xl sm:text-4xl font-extrabold text-emerald-400"><span id="cart-total-amt">0</span> <small class="text-base font-normal">฿</small></span>
+        </div>
+        <button onclick="openCheckoutModal()" class="active-press w-full bg-emerald-600 hover:bg-emerald-500 text-white text-lg sm:text-xl font-bold py-3.5 sm:py-4 rounded-2xl shadow-lg">💰 จ่ายเงิน / บันทึกบิล</button>
+      </div>
+    </aside>
+  </main>
+
+  <main id="view-drawer" class="hidden flex-1 overflow-y-auto p-3 sm:p-4 space-y-4">
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="bg-slate-950 border border-slate-800 rounded-3xl p-4 sm:p-5">
+        <h3 class="font-bold text-lg mb-3">จัดการกะลิ้นชักวันนี้</h3>
+        <div id="shift-panel-content"></div>
+      </div>
+
+      <div class="bg-slate-950 border border-slate-800 rounded-3xl p-4 sm:p-5 md:col-span-2">
+        <h3 class="font-bold text-lg mb-3">เติมเงิน / เบิกจ่ายจิปาถะ (ลิ้นชักหน้าร้าน)</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+          <select id="mv-type" class="bg-slate-800 border border-slate-700 rounded-xl px-3 py-3 text-white font-semibold">
+            <option value="CASH_IN">➕ เติมเงินสดเข้าลิ้นชัก</option>
+            <option value="EXPENSE_OUT">➖ เบิกจ่ายค่าใช้จ่าย (น้ำมัน/น้ำแข็ง)</option>
+          </select>
+          <input id="mv-amount" type="number" inputmode="decimal" placeholder="จำนวนเงิน (บาท)" class="bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-white font-bold" />
+          <input id="mv-note" type="text" placeholder="หมายเหตุ (บังคับระบุ)" class="bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-white" />
+        </div>
+        <button onclick="saveDrawerMovement()" class="active-press w-full sm:w-auto bg-sky-600 hover:bg-sky-500 text-white font-bold px-6 py-3 rounded-xl">บันทึกรายการลิ้นชัก</button>
+      </div>
+    </div>
+
+    <div class="bg-slate-950 border border-slate-800 rounded-3xl p-4 sm:p-5">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h3 class="font-bold text-lg">ประวัติบิลรับซื้อ (พิมพ์ซ้ำ / แก้ไข / ยกเลิก)</h3>
+          <p id="drawer-filter-summary" class="text-xs text-emerald-400 font-semibold mt-0.5"></p>
+        </div>
+        <div id="drawer-filter-bar" class="flex flex-wrap items-center gap-2"></div>
+      </div>
+      <div id="today-bills-list" class="space-y-2"></div>
+    </div>
+  </main>
+
+  <main id="view-sell" class="hidden flex-1 overflow-y-auto p-3 sm:p-4 space-y-4">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div class="lg:col-span-5 bg-slate-950 border border-slate-800 rounded-3xl p-4 sm:p-5">
+        <h3 class="font-bold text-lg text-amber-400 mb-1">1. ตักของขึ้นรถ / คีย์ส่งขายโรงงาน</h3>
+        <p class="text-xs text-slate-400 mb-4">เลือกวันที่ส่งของจริงได้ (รองรับคีย์ขายย้อนหลัง)</p>
+
+        <div class="space-y-3">
+          <div>
+            <label class="text-xs text-slate-400">📅 วันที่นำของออก / วันที่ขาย</label>
+            <input id="ship-date" type="date" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-white font-bold mt-1" />
+          </div>
+          <input id="ship-factory" type="text" placeholder="ชื่อโรงงาน / ทะเบียนรถบรรทุก" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-white" />
+          <div>
+            <label class="text-xs text-slate-400">สินค้าหลักที่ส่งขาย</label>
+            <select id="ship-main-item" onchange="renderBundleCheckboxes()" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-white font-semibold mt-1"></select>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 bg-slate-900 p-3 rounded-xl border border-slate-800">
+            <label class="flex items-center gap-2 text-sm font-semibold cursor-pointer">
+              <input id="ship-clear-all" type="checkbox" checked onchange="togglePartialWeight()" class="w-5 h-5 accent-emerald-500" />
+              กวาดหมดกอง (ล้างสต็อกเป็น 0)
+            </label>
+            <input id="ship-partial-kg" type="number" inputmode="decimal" placeholder="ระบุ กก. ที่ตักออก" class="hidden flex-1 min-w-[140px] bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white" />
+          </div>
+          <div>
+            <label class="text-xs text-amber-300 font-semibold">ติ๊กพ่วงล้างกองของคละ/สายไฟที่ปอกรวมไปกับกองนี้ (ถ้ามี):</label>
+            <div id="ship-bundle-list" class="mt-1.5 max-h-40 overflow-y-auto space-y-1.5 bg-slate-900 p-3 rounded-xl border border-slate-800"></div>
+          </div>
+          <button onclick="createShipment()" class="active-press w-full bg-amber-600 hover:bg-amber-500 text-white font-bold py-3.5 rounded-2xl">🚚 บันทึกนำของขึ้นรถ (รอใบชั่ง)</button>
+        </div>
+      </div>
+
+      <div class="lg:col-span-7 space-y-4">
+        <div class="bg-slate-950 border border-amber-500/40 rounded-3xl p-4 sm:p-5">
+          <h3 class="font-bold text-lg text-amber-400 mb-3">2. กำลังส่งขาย / รอใบชั่งโรงงาน</h3>
+          <div id="in-transit-list" class="space-y-3"></div>
+        </div>
+
+        <div class="bg-slate-950 border border-slate-800 rounded-3xl p-4 sm:p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h3 class="font-bold text-lg text-emerald-400">ประวัติขายออกโรงงานที่ปิดยอดแล้ว</h3>
+              <p id="sell-filter-summary" class="text-xs text-sky-400 font-semibold mt-0.5"></p>
+            </div>
+            <div id="sell-filter-bar" class="flex flex-wrap items-center gap-2"></div>
+          </div>
+          <div id="completed-sell-list" class="space-y-2"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <main id="view-owner" class="hidden flex-1 overflow-y-auto p-3 sm:p-4 space-y-4">
+    <div class="bg-slate-950 border border-slate-800 rounded-3xl p-4 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="font-bold text-base sm:text-lg text-white">📊 สรุปภาพรวมร้าน Panadda Recycle</h2>
+        <p id="owner-period-summary" class="text-xs text-emerald-400 font-semibold mt-0.5"></p>
+      </div>
+      <div id="owner-filter-bar" class="flex flex-wrap items-center gap-2"></div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+      <div class="bg-slate-950 border border-slate-800 rounded-3xl p-4">
+        <div class="text-xs text-slate-400">เงินสดในลิ้นชัก (กะปัจจุบัน)</div>
+        <div id="ow-drawer" class="text-2xl font-extrabold text-emerald-400 mt-1">0 ฿</div>
+      </div>
+      <div class="bg-slate-950 border border-amber-500/40 rounded-3xl p-4">
+        <div class="flex justify-between items-center">
+          <span class="text-xs text-amber-300">เงินสดในตู้เซฟสำรอง</span>
+          <button onclick="adjustSafeWallet()" class="text-xs bg-amber-600/30 text-amber-300 px-2.5 py-1 rounded-lg font-semibold">+ เติม/ถอนเซฟ</button>
+        </div>
+        <div id="ow-safe" class="text-2xl font-extrabold text-amber-400 mt-1">0 ฿</div>
+      </div>
+      <div class="bg-slate-950 border border-slate-800 rounded-3xl p-4">
+        <div class="text-xs text-sky-400">บัญชีธนาคารสะสม</div>
+        <div id="ow-bank" class="text-2xl font-extrabold text-sky-400 mt-1">0 ฿</div>
+      </div>
+      <div class="bg-slate-950 border border-red-500/40 rounded-3xl p-4">
+        <div class="text-xs text-red-300">บิลถูกยกเลิก/แก้ไข (ตามช่วงที่กรอง)</div>
+        <div id="ow-void-count" class="text-2xl font-extrabold text-red-400 mt-1">0 ใบ</div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="bg-slate-950 border border-slate-800 rounded-3xl p-4 sm:p-5">
+        <h3 class="font-bold text-base mb-3">สัดส่วนเงินจมในสต็อกปัจจุบัน แยกตามหมวดหมู่</h3>
+        <div class="h-64 flex items-center justify-center"><canvas id="chart-category"></canvas></div>
+      </div>
+      <div class="bg-slate-950 border border-slate-800 rounded-3xl p-4 sm:p-5">
+        <h3 id="chart-flow-title" class="font-bold text-base mb-3">ยอดรับซื้อเข้า vs ขายออกโรงงาน</h3>
+        <div class="h-64"><canvas id="chart-cashflow"></canvas></div>
+      </div>
+    </div>
+
+    <div class="bg-slate-950 border border-slate-800 rounded-3xl p-4 sm:p-5">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h3 class="font-bold text-lg">รายการสินค้า สต็อก และตั้งค่าราคา/เกรดย่อย</h3>
+          <p class="text-xs text-slate-400">แตะปุ่ม "แก้ไข / เกรดย่อย" เพื่อปรับราคาหรือเพิ่มลบเกรดย่อย</p>
+        </div>
+        <button onclick="openItemEditor()" class="active-press w-full sm:w-auto bg-amber-600 hover:bg-amber-500 text-white font-bold px-5 py-3 rounded-2xl text-sm shadow-lg">
+          ➕ เพิ่มรายการสินค้าใหม่
+        </button>
+      </div>
+      <div id="owner-items-cards" class="space-y-2.5"></div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 pb-6">
+      <div class="bg-slate-950 border border-slate-800 rounded-3xl p-4 sm:p-5">
+        <h3 class="font-bold text-lg mb-3">จัดการรหัส PIN พนักงาน</h3>
+        <div class="flex flex-wrap sm:flex-nowrap gap-2 mb-3">
+          <input id="new-u-name" type="text" placeholder="ชื่อพนักงาน" class="flex-1 min-w-[140px] bg-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white" />
+          <select id="new-u-role" class="bg-slate-800 rounded-xl px-3 py-2.5 text-sm text-white">
+            <option value="staff">STAFF (ชั่งอย่างเดียว)</option>
+            <option value="manager">MANAGER (แคชเชียร์/หลงจู๊)</option>
+            <option value="owner">OWNER (เจ้าของ)</option>
+          </select>
+          <input id="new-u-pin" type="tel" maxlength="6" placeholder="PIN" class="w-24 bg-slate-800 rounded-xl px-3 py-2.5 text-sm text-white font-bold text-center" />
+          <button onclick="addStaffPin()" class="active-press bg-emerald-600 px-5 py-2.5 rounded-xl text-sm font-bold">เพิ่ม</button>
+        </div>
+        <div id="owner-users-list" class="space-y-2"></div>
+      </div>
+
+      <div class="bg-slate-950 border border-slate-800 rounded-3xl p-4 sm:p-5">
+        <h3 class="font-bold text-lg text-red-400 mb-3">ประวัติบิลที่ถูกยกเลิก (ตามช่วงที่กรอง)</h3>
+        <div id="owner-void-log" class="space-y-2 max-h-60 overflow-y-auto"></div>
+      </div>
+    </div>
+  </main>
+
+  <div id="item-editor-modal" class="hidden fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+    <div class="anim-pop modal-sheet bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-800 flex justify-between items-center shrink-0">
+        <h3 id="ie-modal-title" class="text-lg sm:text-xl font-bold text-white">ตั้งค่าสินค้า</h3>
+        <button onclick="closeItemEditor()" class="text-slate-400 hover:text-white text-2xl px-2">✕</button>
+      </div>
+
+      <div class="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="sm:col-span-2">
+            <label class="block text-xs text-slate-400 mb-1">ชื่อสินค้าหลัก</label>
+            <input id="ie-name" type="text" placeholder="เช่น ทองแดง, เหล็ก, กระดาษลัง" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-white font-bold text-base" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">คำค้นย่อ (บนการ์ด)</label>
+            <input id="ie-code" type="text" maxlength="6" placeholder="เช่น ทด, หล" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-white font-bold text-base text-center" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">หมวดหมู่ (ใช้คุมสี & กราฟ)</label>
+            <select id="ie-cat" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-3 text-white font-semibold"></select>
+          </div>
+          <div>
+            <label class="block text-xs text-emerald-400 mb-1">ราคากลางตั้งต้น (บาท/กก.)</label>
+            <input id="ie-price" type="number" inputmode="decimal" step="0.01" placeholder="0.00" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-emerald-400 font-extrabold text-base" />
+          </div>
+          <div>
+            <label class="block text-xs text-amber-300 mb-1">เพดานสูงสุด (เว้นว่างได้)</label>
+            <input id="ie-max" type="number" inputmode="decimal" step="0.01" placeholder="ไม่จำกัด" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-amber-300 font-bold text-base" />
+          </div>
+        </div>
+
+        <div class="bg-slate-950 border border-slate-800 rounded-2xl p-4">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <div class="text-sm font-bold text-amber-300">รายการย่อย / เกรดของ (ไม่บังคับ)</div>
+              <div class="text-xs text-slate-400">แยกช่องชัดเจน ไม่ต้องพิมพ์เครื่องหมายคั่นเอง</div>
+            </div>
+            <button onclick="addEditorVariantRow()" class="active-press bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold px-3.5 py-2 rounded-xl">
+              + เพิ่มเกรดย่อย
+            </button>
+          </div>
+          <div id="ie-variants-rows" class="space-y-2.5"></div>
+        </div>
+      </div>
+
+      <div class="px-5 py-4 border-t border-slate-800 bg-slate-950 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <button id="ie-btn-hide" onclick="hideItemFromEditor()" class="hidden active-press bg-red-950 hover:bg-red-900 text-red-300 font-bold px-4 py-2.5 rounded-2xl text-xs sm:text-sm">
+          🗑️ ซ่อนสินค้า
+        </button>
+        <div class="flex gap-2 ml-auto">
+          <button onclick="closeItemEditor()" class="active-press bg-slate-800 text-slate-300 font-bold px-4 py-2.5 rounded-2xl text-sm">ยกเลิก</button>
+          <button onclick="saveItemFromEditor()" class="active-press bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-6 py-2.5 rounded-2xl text-sm sm:text-base shadow-lg">💾 บันทึก</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="numpad-modal" class="hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2.5 sm:p-4">
+    <div class="modal-sheet bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-md p-4 shadow-2xl max-h-[96dvh] overflow-y-auto">
+      <div class="flex justify-between items-center mb-2">
+        <h3 id="np-item-name" class="text-lg sm:text-xl font-bold text-white truncate">ชื่อสินค้า</h3>
+        <button onclick="closeNumpad()" class="text-slate-400 hover:text-white text-2xl px-2">✕</button>
+      </div>
+
+      <div class="mb-3">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-xs text-amber-300 font-semibold">เลือกรายการย่อย / สภาพของ:</span>
+          <button id="btn-quick-variant" onclick="quickAddVariantFromNumpad()" class="text-xs bg-slate-800 hover:bg-slate-700 text-sky-400 px-2.5 py-1 rounded-lg font-semibold">+ เพิ่มเกรดย่อย</button>
+        </div>
+        <div id="np-variants-bar" class="flex flex-wrap gap-1.5"></div>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 mb-2.5">
+        <div onclick="setNpTarget('weight')" id="box-np-weight" class="cursor-pointer rounded-2xl p-2 sm:p-2.5 border-2 border-emerald-500 bg-slate-950">
+          <div class="text-[11px] text-slate-400">น้ำหนัก (กก.)</div>
+          <div id="val-np-weight" class="text-xl sm:text-2xl font-bold text-emerald-400 truncate">0</div>
+        </div>
+        <div onclick="setNpTarget('tare')" id="box-np-tare" class="cursor-pointer rounded-2xl p-2 sm:p-2.5 border-2 border-slate-800 bg-slate-950">
+          <div class="text-[11px] text-slate-400">หักเข่ง (กก.)</div>
+          <div id="val-np-tare" class="text-xl sm:text-2xl font-bold text-amber-400 truncate">0</div>
+        </div>
+        <div onclick="setNpTarget('price')" id="box-np-price" class="cursor-pointer rounded-2xl p-2 sm:p-2.5 border-2 border-slate-800 bg-slate-950">
+          <div class="text-[11px] text-slate-400">ราคา/กก. <span id="np-max-hint" class="text-[10px] text-slate-500"></span></div>
+          <div id="val-np-price" class="text-xl sm:text-2xl font-bold text-sky-400 truncate">0</div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5 text-xs bg-slate-950/80 px-3 py-2 rounded-xl border border-slate-800">
+        <div class="flex gap-1.5 items-center">
+          <span class="text-slate-400">หักเข่ง:</span>
+          <button onclick="quickTare(0)" class="bg-slate-800 px-2 py-1 rounded-lg font-bold">0</button>
+          <button onclick="quickTare(1)" class="bg-slate-800 px-2 py-1 rounded-lg font-bold">-1</button>
+          <button onclick="quickTare(2)" class="bg-slate-800 px-2 py-1 rounded-lg font-bold">-2</button>
+          <button onclick="quickTare(3)" class="bg-slate-800 px-2 py-1 rounded-lg font-bold">-3</button>
+        </div>
+        <label class="flex items-center gap-1.5 text-emerald-300 font-medium cursor-pointer">
+          <input id="np-auto-save-price" type="checkbox" checked class="w-4 h-4 accent-emerald-500" />
+          จำราคานี้ต่อ
+        </label>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 mb-3">
+        <button onclick="npPress('7')" class="active-press bg-slate-800 text-2xl font-bold py-3 sm:py-3.5 rounded-2xl">7</button>
+        <button onclick="npPress('8')" class="active-press bg-slate-800 text-2xl font-bold py-3 sm:py-3.5 rounded-2xl">8</button>
+        <button onclick="npPress('9')" class="active-press bg-slate-800 text-2xl font-bold py-3 sm:py-3.5 rounded-2xl">9</button>
+        <button onclick="npPress('4')" class="active-press bg-slate-800 text-2xl font-bold py-3 sm:py-3.5 rounded-2xl">4</button>
+        <button onclick="npPress('5')" class="active-press bg-slate-800 text-2xl font-bold py-3 sm:py-3.5 rounded-2xl">5</button>
+        <button onclick="npPress('6')" class="active-press bg-slate-800 text-2xl font-bold py-3 sm:py-3.5 rounded-2xl">6</button>
+        <button onclick="npPress('1')" class="active-press bg-slate-800 text-2xl font-bold py-3 sm:py-3.5 rounded-2xl">1</button>
+        <button onclick="npPress('2')" class="active-press bg-slate-800 text-2xl font-bold py-3 sm:py-3.5 rounded-2xl">2</button>
+        <button onclick="npPress('3')" class="active-press bg-slate-800 text-2xl font-bold py-3 sm:py-3.5 rounded-2xl">3</button>
+        <button onclick="npPress('.')" class="active-press bg-slate-800 text-2xl font-bold py-3 sm:py-3.5 rounded-2xl">.</button>
+        <button onclick="npPress('0')" class="active-press bg-slate-800 text-2xl font-bold py-3 sm:py-3.5 rounded-2xl">0</button>
+        <button onclick="npBackspace()" class="active-press bg-red-900/40 text-red-300 text-lg font-bold py-3 sm:py-3.5 rounded-2xl">⌫ ลบ</button>
+      </div>
+      <button onclick="confirmNumpadItem()" class="active-press w-full bg-emerald-600 hover:bg-emerald-500 text-white text-lg sm:text-xl font-bold py-3.5 sm:py-4 rounded-2xl">+ ตกลง (<span id="np-preview-sub">0</span> ฿)</button>
+    </div>
+  </div>
+
+  <div id="checkout-modal" class="hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 sm:p-4">
+    <div class="modal-sheet bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-md p-5 sm:p-6 shadow-2xl max-h-[95dvh] overflow-y-auto">
+      <div class="flex justify-between items-center mb-3">
+        <h3 class="text-xl font-bold">ยืนยันการจ่ายเงิน</h3>
+        <button onclick="closeCheckoutModal()" class="text-slate-400 text-2xl">✕</button>
+      </div>
+
+      <div class="bg-slate-950 rounded-2xl p-3.5 mb-3 text-center border border-slate-800">
+        <div class="text-xs text-slate-400">ยอดจ่ายลูกค้าสุทธิ</div>
+        <div id="co-total" class="text-3xl sm:text-4xl font-extrabold text-emerald-400">0 ฿</div>
+      </div>
+
+      <div class="space-y-2.5 mb-4">
+        <div>
+          <label class="text-xs text-amber-300 font-semibold">📅 วันที่ทำรายการรับซื้อ (เปลี่ยนย้อนหลังได้)</label>
+          <input id="co-tx-date" type="date" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm font-bold text-white mt-1" />
+        </div>
+        <div>
+          <label class="text-xs text-slate-400">1. จ่ายจากเงินสดลิ้นชัก (บาท)</label>
+          <input id="pay-drawer" oninput="syncSplitPay('drawer')" type="number" inputmode="decimal" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-xl font-bold text-emerald-400" />
+        </div>
+        <div>
+          <label class="text-xs text-amber-400">2. จ่ายจากตู้เซฟ / เงินก้อนใหญ่ (บาท)</label>
+          <input id="pay-safe" oninput="syncSplitPay('safe')" type="number" inputmode="decimal" value="0" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-xl font-bold text-amber-400" />
+        </div>
+        <div>
+          <label class="text-xs text-sky-400">3. โอนเงินธนาคาร (บาท)</label>
+          <input id="pay-bank" type="number" inputmode="decimal" value="0" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-xl font-bold text-sky-400" />
+        </div>
+        <input id="co-customer" type="text" placeholder="ชื่อลูกค้า / ทะเบียนรถ (ถ้ามี)" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white" />
+      </div>
+      <button id="btn-confirm-pay" onclick="submitBuyTransaction()" class="active-press w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xl font-bold py-4 rounded-2xl">✅ ยืนยันบันทึกบิล</button>
+    </div>
+  </div>
+
+  <div id="printer-settings-modal" class="hidden fixed inset-0 z-[72] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="anim-pop modal-sheet bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
+      <div class="flex justify-between items-center">
+        <h3 class="text-lg font-bold text-white">🖨️ ตั้งค่าเครื่องพิมพ์ Sunmi Cloud</h3>
+        <button onclick="document.getElementById('printer-settings-modal').classList.add('hidden')" class="text-slate-400 text-2xl">✕</button>
+      </div>
+
+      <div class="space-y-3 text-sm">
+        <div>
+          <label class="text-xs text-slate-400">ชื่อร้านบนหัวสลิป</label>
+          <input id="pr-shop-name" type="text" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white font-semibold mt-1" />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="text-xs text-slate-400">เบอร์โทรร้าน (ถ้ามี)</label>
+            <input id="pr-shop-phone" type="text" placeholder="08x-xxx-xxxx" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-white mt-1" />
+          </div>
+          <div>
+            <label class="text-xs text-slate-400">ขนาดหน้ากระดาษ</label>
+            <select id="pr-paper" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-white font-semibold mt-1">
+              <option value="80">80 มม. (Sunmi NT311)</option>
+              <option value="58">58 มม. (เครื่องเล็ก)</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="text-xs text-amber-300 font-semibold">โหมดการเชื่อมต่อเครื่องพิมพ์</label>
+          <select id="pr-mode" onchange="togglePrSnBox()" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white font-bold mt-1">
+            <option value="SUNMI_CLOUD">☁️ Sunmi NT311 Cloud (สั่งพิมพ์ผ่านเน็ตจากทุกที่)</option>
+            <option value="PREVIEW">📱 ดูตัวอย่างสลิปบนจอ (ระหว่างรอของมาส่ง)</option>
+            <option value="BROWSER">🖨️ หน้าต่างพิมพ์มาตรฐานเบราว์เซอร์</option>
+          </select>
+        </div>
+
+        <div id="pr-sn-wrap">
+          <label class="text-xs text-emerald-400 font-semibold">เลข Serial Number (SN) ใต้เครื่อง Sunmi NT311</label>
+          <input id="pr-sn" type="text" placeholder="เช่น N41123XXXXXXXX" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-emerald-300 font-bold mt-1 uppercase" />
+          <p class="text-[11px] text-slate-400 mt-1">หากยังไม่ได้รับเครื่อง เว้นว่างไว้ก่อนได้เลย ระบบจะทำงานปกติโดยไม่ขึ้น Error</p>
+        </div>
+
+        <label class="flex items-center gap-2 bg-slate-950 p-3 rounded-xl border border-slate-800 cursor-pointer">
+          <input id="pr-auto" type="checkbox" class="w-5 h-5 accent-emerald-500" />
+          <span class="text-xs font-semibold text-slate-200">สั่งพิมพ์สลิปอัตโนมัติทันทีหลังกดบันทึกบิล</span>
+        </label>
+      </div>
+
+      <div class="flex items-center justify-between pt-2 gap-2">
+        <button onclick="testKickDrawerBtn()" class="active-press bg-amber-600/20 border border-amber-500/40 text-amber-300 font-bold px-3.5 py-2.5 rounded-xl text-xs">
+          ⚡ ทดสอบเด้งลิ้นชัก
+        </button>
+        <button onclick="savePrinterConfigFromUI()" class="active-press bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-6 py-2.5 rounded-xl text-sm">
+          💾 บันทึกตั้งค่า
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="slip-preview-modal" class="hidden fixed inset-0 z-[78] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="anim-pop bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-sm p-5 shadow-2xl flex flex-col max-h-[92dvh]">
+      <div class="flex justify-between items-center mb-2">
+        <h3 class="font-bold text-base text-white">🧾 ตัวอย่างใบเสร็จรับซื้อ</h3>
+        <button onclick="document.getElementById('slip-preview-modal').classList.add('hidden')" class="text-slate-400 text-2xl">✕</button>
+      </div>
+      <div id="slip-drawer-status"></div>
+      <div id="slip-preview-body" class="overflow-y-auto rounded-xl bg-slate-200 p-3 flex-1"></div>
+      <div class="grid grid-cols-2 gap-2 mt-4 shrink-0">
+        <button onclick="printCurrentPreviewBrowser()" class="active-press bg-sky-600 hover:bg-sky-500 text-white font-bold py-2.5 rounded-xl text-sm">🖨️ สั่งพิมพ์ออกกระดาษ</button>
+        <button onclick="document.getElementById('slip-preview-modal').classList.add('hidden')" class="active-press bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 rounded-xl text-sm">ปิดหน้าต่าง</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./pos-app.js"></script>
+</body>
+</html>
